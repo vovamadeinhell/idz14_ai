@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Резюме лекции</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f6f7; color: #23313b; font: 16px system-ui, sans-serif; }
+    main { max-width: 1080px; margin: 0 auto; padding: 48px 24px; }
+    h1 { font-size: 32px; margin: 0 0 22px; }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .tools, .panes { display: flex; gap: 16px; }
+    .tools { align-items: center; flex-wrap: wrap; margin-bottom: 22px; }
+    .pane { flex: 1; min-width: 0; }
+    .pane label { display: block; font-weight: 600; margin-bottom: 8px; }
+    button, input, textarea { font: inherit; color: inherit; }
+    button, input[type="number"], textarea {
+      border: 1px solid #aebac3; background: white; border-radius: 6px;
+    }
+    button { padding: 9px 14px; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .6; }
+    .primary { background: #284e70; color: white; border-color: #284e70; }
+    :focus-visible { outline: 3px solid #5689b4; outline-offset: 3px; }
+    input[type="number"] { width: 5rem; padding: 8px; margin-left: 4px; }
+    textarea {
+      display: block; width: 100%; min-height: 340px;
+      padding: 12px; line-height: 1.55; resize: vertical;
+    }
+    #status { min-height: 1.5em; margin: 12px 0; }
+    #status[data-error="true"] { color: #922b27; }
+    @media (max-width: 680px) {
+      main { padding: 28px 16px; }
+      .panes { display: grid; }
+      textarea { min-height: 200px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Резюме лекции</h1>
+  <form id="summary-form">
+    <fieldset id="controls">
+      <div class="tools">
+        <button id="open-file" type="button">Открыть TXT</button>
+        <input id="file" type="file" accept=".txt,text/plain" hidden>
+        <label for="length">Число предложений</label>
+        <input id="length" type="number" min="1" step="1" value="5" required>
+        <button class="primary" type="submit">Составить резюме</button>
+      </div>
+      <div class="panes">
+        <div class="pane">
+          <label for="source">Текст лекции</label>
+          <textarea id="source"
+            placeholder="Вставьте текст или откройте файл UTF-8"></textarea>
+        </div>
+        <div class="pane">
+          <label for="result">Краткое резюме</label>
+          <textarea id="result" readonly></textarea>
+        </div>
+      </div>
+    </fieldset>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+  const form = document.getElementById('summary-form');
+  const controls = document.getElementById('controls');
+  const file = document.getElementById('file');
+  const source = document.getElementById('source');
+  const result = document.getElementById('result');
+  const length = document.getElementById('length');
+  const status = document.getElementById('status');
+
+  function showStatus(message, error = false) {
+    status.textContent = message;
+    status.dataset.error = String(error);
+  }
+
+  const openFile = document.getElementById('open-file');
+  openFile.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const selected = file.files[0];
+    if (!selected) return;
+    controls.disabled = true;
+    try {
+      const buffer = await selected.arrayBuffer();
+      source.value = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+      result.value = '';
+      showStatus(`Открыт файл ${selected.name}`);
+    } catch (error) {
+      showStatus('Не удалось прочитать файл. Нужна кодировка UTF-8.', true);
+    } finally {
+      file.value = '';
+      controls.disabled = false;
+      source.focus();
+    }
+  });
+
+  form.addEventListener('input', () => {
+    result.value = '';
+    showStatus('');
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!source.value.trim()) {
+      showStatus('Вставьте текст лекции или откройте файл.', true);
+      source.focus();
+      return;
+    }
+    controls.disabled = true;
+    showStatus('Составляю резюме…');
+    try {
+      const response = await fetch('/summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: source.value, length: Number(length.value) }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        showStatus(data.error, true);
+        return;
+      }
+      result.value = data.sentences.join(' ');
+      showStatus(`Предложений в резюме — ${data.sentences.length} из ${data.original_count}.`);
+    } catch (error) {
+      showStatus('Нет связи с программой. Проверьте, что она запущена.', true);
+    } finally {
+      controls.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
