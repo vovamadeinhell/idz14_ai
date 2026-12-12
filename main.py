@@ -4,9 +4,9 @@ import argparse
 import json
 import re
 import sys
-from itertools import combinations
-from math import log1p
 from pathlib import Path
+
+from neural import neural_scores
 
 EXAMPLES = Path(__file__).with_name("examples.json")
 STOP_WORDS = set("""
@@ -43,48 +43,15 @@ def terms(sentence):
     return set(WORD.findall(sentence.casefold().replace("ё", "е"))) - STOP_WORDS
 
 
-def textrank(sentences):
-    """Возвращает оценки предложений в исходном порядке."""
-    count = len(sentences)
-    if not count:
-        return []
-    tokens = [terms(sentence) for sentence in sentences]
-    graph = [[] for _ in sentences]
-    for i, j in combinations(range(count), 2):
-        overlap = len(tokens[i] & tokens[j])
-        if overlap:
-            weight = overlap / (log1p(len(tokens[i])) + log1p(len(tokens[j])))
-            graph[i].append((j, weight))
-            graph[j].append((i, weight))
-
-    totals = [sum(weight for _, weight in edges) for edges in graph]
-    scores = [1 / count] * count
-    damping = 0.85
-    for _ in range(100):
-        dangling = sum(score for score, total in zip(scores, totals) if not total)
-        initial = (1 - damping + damping * dangling) / count
-        updated = [initial] * count
-        for i, edges in enumerate(graph):
-            for j, weight in edges:
-                updated[j] += damping * scores[i] * weight / totals[i]
-        if sum(abs(a - b) for a, b in zip(updated, scores)) < 1e-8:
-            return updated
-        scores = updated
-    return scores
-
-
-def select(sentences, length, method="textrank"):
+def select(sentences, length):
     """Выбирает индексы и упорядочивает их по позиции в лекции."""
-    if method == "lead5":
-        return list(range(min(length, len(sentences))))
-    scores = textrank(sentences)
+    scores = neural_scores(sentences, [terms(sentence) for sentence in sentences])
     ranked = sorted(range(len(sentences)), key=lambda i: (-scores[i], i))
     return sorted(ranked[:length])
 
 
-def evaluate(dataset=EXAMPLES, length=5):
+def load_examples(dataset):
     examples = json.loads(dataset.read_text(encoding="utf-8-sig"))
-    results = []
     for example in examples:
         sentences = split_sentences(" ".join(example["sentences"]))
         if sentences != example["sentences"]:
@@ -93,19 +60,24 @@ def evaluate(dataset=EXAMPLES, length=5):
         reference = set(example["reference"])
         if not reference or not reference <= set(range(1, len(sentences) + 1)):
             raise ValueError(f"Некорректная разметка текста «{example['title']}»")
-        methods = {}
-        for name in ("textrank", "lead5"):
-            ids = [i + 1 for i in select(sentences, length, name)]
-            methods[name] = {
-                "ids": ids,
-                "hits": len(reference.intersection(ids)),
-                "summary": [sentences[i - 1] for i in ids],
-            }
+    return examples
+
+
+def evaluate(dataset=EXAMPLES, length=5):
+    results = []
+    for example in load_examples(dataset):
+        sentences = example["sentences"]
+        reference = set(example["reference"])
+        ids = [i + 1 for i in select(sentences, length)]
         results.append({
             "title": example["title"],
             "sentence_count": len(sentences),
             "reference": sorted(reference),
-            "methods": methods,
+            "methods": {"neural": {
+                "ids": ids,
+                "hits": len(reference.intersection(ids)),
+                "summary": [sentences[i - 1] for i in ids],
+            }},
         })
     return results
 
@@ -127,11 +99,8 @@ def main():
                         help="файл UTF-8 или - для стандартного ввода")
     parser.add_argument("--length", type=int, default=5,
                         help="максимум предложений в резюме")
-    parser.add_argument("--method", choices=("textrank", "lead"),
-                        default="textrank",
-                        help="TextRank или первые предложения")
     parser.add_argument("--evaluate", action="store_true",
-                        help="сравнить оба метода")
+                        help="проверить нейросеть на размеченных текстах")
     parser.add_argument("--dataset", type=Path,
                         help="JSON с текстами для --evaluate")
     args = parser.parse_args()
@@ -157,8 +126,7 @@ def main():
         sentences = split_sentences(source)
         if not sentences:
             parser.error("в тексте нет предложений")
-        method = "lead5" if args.method == "lead" else "textrank"
-        chosen = select(sentences, args.length, method)
+        chosen = select(sentences, args.length)
         print(" ".join(sentences[i] for i in chosen))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         parser.error(str(exc))

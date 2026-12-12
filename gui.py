@@ -62,7 +62,11 @@ class SummaryHandler(BaseHTTPRequestHandler):
         if not sentences:
             return self.error("В тексте нет предложений.", 400)
 
-        summary = [sentences[i] for i in select(sentences, length)]
+        try:
+            chosen = select(sentences, length)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return self.error(f"Не удалось загрузить модель. {exc}", 500)
+        summary = [sentences[i] for i in chosen]
         result = {"sentences": summary, "original_count": len(sentences)}
         self.reply(json.dumps(result, ensure_ascii=False).encode())
 
